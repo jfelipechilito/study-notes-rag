@@ -34,3 +34,29 @@ jobs:
         run: alembic upgrade head
         env:
           DATABASE_URL: sqlite:///./ci.db
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t study-notes-rag .
+
+      # Proves the deployed path end to end: migrations run on an empty
+      # database, the server starts, and the health check answers.
+      - name: Smoke test the image
+        run: |
+          docker run -d --name api -p 8000:8000 \
+            -e ENVIRONMENT=local \
+            -e DATABASE_URL=sqlite:///./local.db \
+            study-notes-rag
+          for _ in $(seq 1 20); do
+            if curl -sf http://localhost:8000/health; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "health check never succeeded; container logs follow"
+          docker logs api
+          exit 1

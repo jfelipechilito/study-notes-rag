@@ -1,0 +1,20 @@
+# Render Blueprint. Keeps the deployment described in the repository instead of
+# in dashboard clicks. Point Render at this file with "New > Blueprint".
+services:
+  - type: web
+    name: study-notes-rag
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      # Neon connection string, set in the dashboard. Must use the
+      # postgresql+psycopg:// scheme so SQLAlchemy picks the psycopg3 driver.
+      - key: DATABASE_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      # Render generates this, so the signing key never exists in the repo.
+      - key: JWT_SECRET
+        generateValue: true
