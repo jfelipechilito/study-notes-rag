@@ -1,5 +1,7 @@
 # Study Notes RAG API
 
+**Live API: [study-notes-rag.onrender.com/docs](https://study-notes-rag.onrender.com/docs)** (free tier, so the first request after an idle period takes about a minute to wake the service)
+
 Backend API that lets you upload study notes (text, Markdown, or PDF) and ask questions about them. It answers using retrieval-augmented generation: your question is matched against your own uploaded notes, and only the relevant passages are sent to the language model to produce a grounded answer.
 
 ## Why this project
@@ -132,6 +134,8 @@ Migrations run automatically on every deploy because the container executes `ale
 - The free Render tier sleeps after inactivity, so the first request after an idle period can take about a minute to answer.
 
 ## Español
+
+**API en vivo: [study-notes-rag.onrender.com/docs](https://study-notes-rag.onrender.com/docs)** (capa gratuita, así que el primer request tras un período de inactividad tarda cerca de un minuto en despertar el servicio)
 
 API backend que permite subir apuntes de estudio (texto, Markdown o PDF) y hacer preguntas sobre ellos. Responde usando retrieval-augmented generation: tu pregunta se compara contra tus propios apuntes cargados, y solo los fragmentos relevantes se envían al modelo de lenguaje para generar una respuesta fundamentada.
 
