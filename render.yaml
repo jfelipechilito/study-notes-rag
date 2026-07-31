@@ -9,8 +9,8 @@ services:
     envVars:
       - key: ENVIRONMENT
         value: production
-      # Neon connection string, set in the dashboard. Must use the
-      # postgresql+psycopg:// scheme so SQLAlchemy picks the psycopg3 driver.
+      # Neon connection string, set in the dashboard. Paste it verbatim: the
+      # postgresql:// scheme is rewritten to psycopg3 in app/core/config.py.
       - key: DATABASE_URL
         sync: false
       - key: GEMINI_API_KEY

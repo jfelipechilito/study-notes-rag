@@ -1,4 +1,4 @@
-from pydantic import model_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_JWT_SECRET = "change-me-in-production"
@@ -29,6 +29,20 @@ class Settings(BaseSettings):
     @property
     def is_local(self) -> bool:
         return self.environment == "local"
+
+    @field_validator("database_url")
+    @classmethod
+    def use_the_psycopg3_driver(cls, value: str) -> str:
+        """Accept the URL hosting providers actually hand out.
+
+        Neon, Render and Heroku emit 'postgresql://' (or the legacy 'postgres://'),
+        and SQLAlchemy maps both to psycopg2, which this project does not install.
+        Rewriting the scheme here means a connection string can be pasted verbatim.
+        """
+        for legacy_scheme in ("postgresql://", "postgres://"):
+            if value.startswith(legacy_scheme):
+                return "postgresql+psycopg://" + value[len(legacy_scheme) :]
+        return value
 
     @model_validator(mode="after")
     def reject_insecure_production_config(self) -> "Settings":
