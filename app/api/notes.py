@@ -26,7 +26,7 @@ def _validate_upload(filename: str | None, raw_bytes: bytes) -> None:
         )
     if len(raw_bytes) > settings.max_upload_bytes:
         raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
             detail=f"File exceeds the {settings.max_upload_bytes} byte limit",
         )
 
