@@ -10,8 +10,8 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 60 * 24
 
-    embedding_model: str = "models/text-embedding-004"
-    generation_model: str = "models/gemini-1.5-flash"
+    embedding_model: str = "models/gemini-embedding-001"
+    generation_model: str = "models/gemini-flash-latest"
 
     chunk_size: int = 800
     chunk_overlap: int = 100
