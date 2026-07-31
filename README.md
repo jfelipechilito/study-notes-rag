@@ -4,28 +4,28 @@ Backend API that lets you upload study notes (text, Markdown, or PDF) and ask qu
 
 ## Why this project
 
-Built as a portfolio project to demonstrate backend engineering skills beyond CRUD boilerplate: authentication, persistence, automated testing, containerization, continuous integration, and integration with an external AI API with proper error handling.
+Built as a portfolio project to demonstrate backend engineering skills beyond CRUD boilerplate: authentication, persistence, schema migrations, automated testing, containerization, continuous integration, and integration with an external AI API with proper error handling.
 
 ## Tech stack
 
 - FastAPI (Python)
-- SQLAlchemy, SQLite for local development, PostgreSQL for deployment
+- SQLAlchemy with Alembic migrations, SQLite for local development, PostgreSQL for deployment
 - JWT authentication
 - Google Gemini API for embeddings and generation
 - pytest for automated tests
 - Docker and docker-compose
-- GitHub Actions for CI (lint and test on every push)
+- GitHub Actions for CI (lint, tests on two Python versions, migrations, and a container smoke test)
 
 ## How it works
 
 1. You register and log in, receiving a JWT token.
-2. You upload a note (`.txt`, `.md`, or `.pdf`). The text is split into chunks and each chunk is embedded using Gemini's embedding model, then stored.
+2. You upload a note (`.txt`, `.md`, or `.pdf`). The text is split into overlapping chunks, the chunks are embedded in batches with Gemini's embedding model, and both are stored.
 3. You ask a question. The question is embedded, compared against your stored chunks using cosine similarity, and the most relevant chunks are sent to the Gemini generation model as context.
 4. The API returns an answer along with references to the source chunks used.
 
 ## Running locally
 
-Requirements: Python 3.12+, a free Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey).
+Requirements: Python 3.12 or newer, a free Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey).
 
 ```bash
 cp .env.example .env
@@ -35,6 +35,7 @@ python -m venv .venv
 source .venv/bin/activate  # on Windows: .venv\Scripts\activate
 
 pip install -r requirements-dev.txt
+alembic upgrade head
 uvicorn app.main:app --reload
 ```
 
@@ -49,29 +50,205 @@ cp .env.example .env
 docker compose up --build
 ```
 
-This starts the API plus a PostgreSQL database.
+This starts the API plus a PostgreSQL database. Migrations run automatically on container start.
 
 ## Running tests
 
 ```bash
 pytest -v
-ruff check app tests
+ruff check app tests alembic
 ```
 
-Tests use an in-memory SQLite database and do not call the real Gemini API.
+Tests use an in-memory SQLite database and never call the real Gemini API.
 
 ## API overview
 
-| Method | Path            | Description                          | Auth required |
-|--------|-----------------|---------------------------------------|----------------|
-| POST   | `/auth/register`| Create a user, returns a JWT          | No             |
-| POST   | `/auth/login`   | Log in, returns a JWT                 | No             |
-| POST   | `/notes`        | Upload a note (multipart file + title)| Yes            |
-| GET    | `/notes`        | List your uploaded notes              | Yes            |
-| POST   | `/query`        | Ask a question about your notes       | Yes            |
-| GET    | `/health`       | Health check                          | No             |
+| Method | Path             | Description                                    | Auth required |
+|--------|------------------|------------------------------------------------|---------------|
+| POST   | `/auth/register` | Create a user, returns a JWT                   | No            |
+| POST   | `/auth/login`    | Log in, returns a JWT                          | No            |
+| POST   | `/notes`         | Upload a note (multipart `file` and `title`)   | Yes           |
+| GET    | `/notes`         | List your notes (`limit`, `offset`)            | Yes           |
+| DELETE | `/notes/{id}`    | Delete one of your notes                       | Yes           |
+| POST   | `/query`         | Ask a question about your notes                | Yes           |
+| GET    | `/health`        | Health check, verifies database connectivity   | No            |
+
+## Example usage
+
+```bash
+# 1. register (returns access_token)
+curl -X POST http://localhost:8000/auth/register \
+  -H "Content-Type: application/json" \
+  -d '{"email":"demo@test.com","password":"demopass123"}'
+
+TOKEN=<paste access_token>
+
+# 2. upload a note (file and title both go in the multipart body)
+curl -X POST http://localhost:8000/notes \
+  -H "Authorization: Bearer $TOKEN" \
+  -F "file=@notes.txt" \
+  -F "title=Biology"
+
+# 3. list your notes
+curl "http://localhost:8000/notes?limit=10" -H "Authorization: Bearer $TOKEN"
+
+# 4. ask a question
+curl -X POST http://localhost:8000/query \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"question":"What is mitosis?"}'
+
+# 5. delete a note
+curl -X DELETE http://localhost:8000/notes/1 -H "Authorization: Bearer $TOKEN"
+```
+
+Or use the interactive docs at `http://localhost:8000/docs`: click **Authorize**, paste the token, and try each endpoint from the form.
+
+## Deployment
+
+`render.yaml` describes the service, so deployment is reproducible from the repository rather than from dashboard settings.
+
+1. Create a free PostgreSQL database on [Neon](https://neon.tech) and copy the connection string. Change its scheme to `postgresql+psycopg://` so SQLAlchemy selects the psycopg3 driver.
+2. On [Render](https://render.com), choose **New > Blueprint** and point it at this repository.
+3. Set `DATABASE_URL` and `GEMINI_API_KEY` in the dashboard. `JWT_SECRET` is generated by Render, so the signing key never lives in the repository.
+
+Migrations run automatically on every deploy because the container executes `alembic upgrade head` before starting the server.
+
+## Configuration
+
+| Variable | Default | Notes |
+|----------|---------|-------|
+| `ENVIRONMENT` | `local` | Any value other than `local` makes a non-default `JWT_SECRET` and a `GEMINI_API_KEY` mandatory at startup |
+| `DATABASE_URL` | `sqlite:///./local.db` | Use `postgresql+psycopg://...` for Postgres |
+| `GEMINI_API_KEY` | empty | From Google AI Studio |
+| `JWT_SECRET` | `change-me-in-production` | Generate with `python -c "import secrets; print(secrets.token_urlsafe(32))"` |
+| `MAX_UPLOAD_BYTES` | 5242880 | Uploads above this are rejected with 413 |
+| `TOP_K` | 4 | Chunks sent to the model as context |
 
 ## Known limitations
 
-- Similarity search runs in Python over all stored chunks (fine for personal-scale note collections; a vector database like pgvector or a dedicated vector store would be the next step at larger scale).
+- Similarity search runs in Python over all of a user's stored chunks on every query. That is fine at personal-notes scale; pgvector or a dedicated vector store would be the next step for larger collections.
 - No rate limiting on the Gemini API calls yet.
+- The free Render tier sleeps after inactivity, so the first request after an idle period can take about a minute to answer.
+
+## Español
+
+API backend que permite subir apuntes de estudio (texto, Markdown o PDF) y hacer preguntas sobre ellos. Responde usando retrieval-augmented generation: tu pregunta se compara contra tus propios apuntes cargados, y solo los fragmentos relevantes se envían al modelo de lenguaje para generar una respuesta fundamentada.
+
+### Por qué este proyecto
+
+Proyecto de portafolio para demostrar habilidades de backend más allá de CRUD básico: autenticación, persistencia, migraciones de esquema, tests automatizados, containerización, integración continua e integración con una API externa de IA con manejo de errores adecuado.
+
+### Stack tecnológico
+
+- FastAPI (Python)
+- SQLAlchemy con migraciones Alembic, SQLite para desarrollo local, PostgreSQL para despliegue
+- Autenticación JWT
+- Google Gemini API para embeddings y generación
+- pytest para tests automatizados
+- Docker y docker-compose
+- GitHub Actions para CI (lint, tests en dos versiones de Python, migraciones y prueba de humo del contenedor)
+
+### Cómo funciona
+
+1. Te registrás e iniciás sesión, recibiendo un token JWT.
+2. Subís un apunte (`.txt`, `.md` o `.pdf`). El texto se divide en fragmentos solapados, los fragmentos se convierten en embeddings por lotes con el modelo de Gemini, y ambos se guardan.
+3. Hacés una pregunta. La pregunta se convierte en embedding, se compara contra tus fragmentos guardados usando similitud coseno, y los más relevantes se envían al modelo de generación de Gemini como contexto.
+4. La API devuelve una respuesta junto con referencias a los fragmentos fuente usados.
+
+### Ejecución local
+
+Requisitos: Python 3.12 o superior, una API key gratuita de Gemini desde [Google AI Studio](https://aistudio.google.com/apikey).
+
+```bash
+cp .env.example .env
+# editá .env y configurá GEMINI_API_KEY
+
+python -m venv .venv
+source .venv/bin/activate  # en Windows: .venv\Scripts\activate
+
+pip install -r requirements-dev.txt
+alembic upgrade head
+uvicorn app.main:app --reload
+```
+
+API disponible en `http://localhost:8000`. Documentación interactiva en `http://localhost:8000/docs`.
+
+### Ejecución con Docker
+
+```bash
+cp .env.example .env
+# editá .env y configurá GEMINI_API_KEY y JWT_SECRET
+
+docker compose up --build
+```
+
+Esto inicia la API más una base de datos PostgreSQL. Las migraciones corren solas al arrancar el contenedor.
+
+### Ejecución de tests
+
+```bash
+pytest -v
+ruff check app tests alembic
+```
+
+Los tests usan una base de datos SQLite en memoria y nunca llaman a la API real de Gemini.
+
+### Resumen de la API
+
+| Método | Ruta             | Descripción                                      | Requiere auth |
+|--------|------------------|--------------------------------------------------|---------------|
+| POST   | `/auth/register` | Crea un usuario, devuelve un JWT                 | No            |
+| POST   | `/auth/login`    | Inicia sesión, devuelve un JWT                   | No            |
+| POST   | `/notes`         | Sube un apunte (`file` y `title` multipart)      | Sí            |
+| GET    | `/notes`         | Lista tus apuntes (`limit`, `offset`)            | Sí            |
+| DELETE | `/notes/{id}`    | Borra uno de tus apuntes                         | Sí            |
+| POST   | `/query`         | Hace una pregunta sobre tus apuntes              | Sí            |
+| GET    | `/health`        | Chequeo de estado, verifica la base de datos     | No            |
+
+### Ejemplo de uso
+
+```bash
+# 1. registro (devuelve access_token)
+curl -X POST http://localhost:8000/auth/register \
+  -H "Content-Type: application/json" \
+  -d '{"email":"demo@test.com","password":"demopass123"}'
+
+TOKEN=<pegar el access_token>
+
+# 2. subir un apunte (archivo y título van juntos en el cuerpo multipart)
+curl -X POST http://localhost:8000/notes \
+  -H "Authorization: Bearer $TOKEN" \
+  -F "file=@apunte.txt" \
+  -F "title=Biologia"
+
+# 3. listar tus apuntes
+curl "http://localhost:8000/notes?limit=10" -H "Authorization: Bearer $TOKEN"
+
+# 4. hacer una pregunta
+curl -X POST http://localhost:8000/query \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"question":"Que es la mitosis?"}'
+
+# 5. borrar un apunte
+curl -X DELETE http://localhost:8000/notes/1 -H "Authorization: Bearer $TOKEN"
+```
+
+O usá la documentación interactiva en `http://localhost:8000/docs`: hacé clic en **Authorize**, pegá el token, y probá cada endpoint desde el formulario.
+
+### Despliegue
+
+`render.yaml` describe el servicio, así que el despliegue es reproducible desde el repositorio y no depende de configuración hecha a mano en el panel.
+
+1. Creá una base PostgreSQL gratuita en [Neon](https://neon.tech) y copiá la cadena de conexión. Cambiale el esquema a `postgresql+psycopg://` para que SQLAlchemy use el driver psycopg3.
+2. En [Render](https://render.com), elegí **New > Blueprint** y apuntalo a este repositorio.
+3. Configurá `DATABASE_URL` y `GEMINI_API_KEY` en el panel. `JWT_SECRET` lo genera Render, así que la clave de firma nunca vive en el repositorio.
+
+Las migraciones corren en cada despliegue porque el contenedor ejecuta `alembic upgrade head` antes de levantar el servidor.
+
+### Limitaciones conocidas
+
+- La búsqueda por similitud corre en Python sobre todos los fragmentos del usuario en cada consulta. Alcanza a escala de apuntes personales; pgvector o un vector store dedicado sería el siguiente paso para colecciones más grandes.
+- Todavía no hay límite de tasa (rate limiting) en las llamadas a la API de Gemini.
+- La capa gratuita de Render duerme el servicio tras un período de inactividad, así que el primer request después puede tardar cerca de un minuto.
